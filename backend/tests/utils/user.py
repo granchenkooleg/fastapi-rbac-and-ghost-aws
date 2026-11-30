@@ -3,8 +3,22 @@ from sqlmodel import Session
 
 from app import crud
 from app.core.config import settings
-from app.models import User, UserCreate, UserUpdate
+from app.models import User, UserCreate, UserRole, UserUpdate
 from tests.utils.utils import random_email, random_lower_string
+
+
+def create_user_with_token(
+    *, client: TestClient, db: Session, role: UserRole
+) -> tuple[User, dict[str, str]]:
+    """Create a fresh user with the given role and return it with auth headers."""
+    email = random_email()
+    password = random_lower_string()
+    user = crud.create_user(
+        session=db,
+        user_create=UserCreate(email=email, password=password, role=role),
+    )
+    headers = user_authentication_headers(client=client, email=email, password=password)
+    return user, headers
 
 
 def user_authentication_headers(
