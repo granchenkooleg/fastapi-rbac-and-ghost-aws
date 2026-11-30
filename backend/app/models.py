@@ -21,10 +21,16 @@ class UserRole(StrEnum):
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=255)
     is_active: bool = True
-    # Stored as VARCHAR(20) + CHECK constraint ck_user_role (see migration)
+    # Stored as VARCHAR(20) + CHECK constraint ck_user_role (see migration).
+    # native_enum=False: no Postgres enum type, but values load as UserRole.
     role: UserRole = Field(
         default=UserRole.member,
-        sa_type=sa.String(length=20),
+        sa_type=sa.Enum(
+            UserRole,
+            native_enum=False,
+            length=20,
+            values_callable=lambda roles: [r.value for r in roles],
+        ),
         sa_column_kwargs={"server_default": UserRole.member.value},
     )
     full_name: str | None = Field(default=None, max_length=255)
@@ -116,6 +122,12 @@ class ItemPublic(ItemBase):
 class ItemsPublic(SQLModel):
     data: list[ItemPublic]
     count: int
+
+
+class Metrics(SQLModel):
+    total_users: int
+    active_users: int
+    users_by_role: dict[str, int]
 
 
 # Generic message
