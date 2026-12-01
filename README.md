@@ -79,7 +79,6 @@ COMPOSE_PROJECT_NAME=et-test docker compose down -v --remove-orphans   # only th
 
 - **Admins still see the "Danger zone" tab** in Settings. This is upstream behavior, and the frontend wasn't changed. The backend returns 403 ("Admins are not allowed to delete themselves"), and the user sees it as an error toast without being logged out.
 - **Deploying the migration**: migration `b7e3c1a9d2f4` maps `is_superuser` to `admin` or `member`, checks the counts, and then drops `is_superuser`. Old code that still reads `is_superuser` must not run during or after the migration, so stop the old backend before you run `prestart.sh`. If the counts don't match, the migration rolls back and `is_superuser` is kept. A downgrade maps `admin` back to `is_superuser`, and managers become regular users.
-- **Coverage**: the migration test brings `app/alembic` into coverage. The last local run measured 89% total, while the CI workflow `test-backend.yml` uses `--fail-under=90`. `pyproject.toml` was left unchanged on purpose.
 - **No e2e test for the manager role**: the private API used by the Playwright helpers can't set a role. The manager was checked by hand with `demo-manager@example.com`.
 
 ## Technology Stack and Features

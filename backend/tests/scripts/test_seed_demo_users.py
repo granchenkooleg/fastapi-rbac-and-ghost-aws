@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Generator
 
 import pytest
@@ -5,7 +6,13 @@ from sqlmodel import Session, col, delete, select
 
 from app.core.config import settings
 from app.models import User
-from app.seed_demo_users import DEMO_USERS, SeedRefused, seed_demo_users
+from app.seed_demo_users import (
+    DEMO_PASSWORD,
+    DEMO_USERS,
+    SeedRefused,
+    main,
+    seed_demo_users,
+)
 
 DEMO_EMAILS = [email for email, _, _ in DEMO_USERS]
 
@@ -45,3 +52,45 @@ def test_seed_refuses_outside_development(
 
     users = db.exec(select(User).where(col(User.email).in_(DEMO_EMAILS))).all()
     assert users == []
+
+
+@pytest.fixture
+def seed_logger_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    # tests/migrations runs alembic/env.py in-process; its fileConfig() disables
+    # loggers that already exist, including this module's. Re-enable it here.
+    monkeypatch.setattr(logging.getLogger("app.seed_demo_users"), "disabled", False)
+
+
+@pytest.mark.usefixtures("clean_demo_users", "seed_logger_enabled")
+def test_main_exits_1_outside_development(
+    db: Session, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings, "FASTAPI_ENV", None)
+
+    with caplog.at_level(logging.INFO, logger="app.seed_demo_users"):
+        with pytest.raises(SystemExit) as exc_info:
+            main()
+
+    assert exc_info.value.code == 1
+    assert "Refusing to seed demo users" in caplog.text
+    users = db.exec(select(User).where(col(User.email).in_(DEMO_EMAILS))).all()
+    assert users == []
+
+
+@pytest.mark.usefixtures("clean_demo_users", "seed_logger_enabled")
+def test_main_seeds_and_logs_each_user(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(settings, "FASTAPI_ENV", "development")
+
+    with caplog.at_level(logging.INFO, logger="app.seed_demo_users"):
+        main()
+    for email, role, _ in DEMO_USERS:
+        assert f"{email} [{role.value}]: created" in caplog.text
+    assert DEMO_PASSWORD in caplog.text
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logger="app.seed_demo_users"):
+        main()
+    for email, role, _ in DEMO_USERS:
+        assert f"{email} [{role.value}]: skipped (already exists)" in caplog.text
