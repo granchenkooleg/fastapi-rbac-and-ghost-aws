@@ -20,7 +20,8 @@ export const UserActionsMenu = ({ user }: UserActionsMenuProps) => {
   const [open, setOpen] = useState(false)
   const { user: currentUser } = useAuth()
 
-  if (user.id === currentUser?.id) {
+  // Only Admin can edit or delete users (Manager is read-only).
+  if (currentUser?.role !== "admin" || user.id === currentUser.id) {
     return null
   }
 
