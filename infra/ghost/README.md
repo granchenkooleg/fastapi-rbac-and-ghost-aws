@@ -90,6 +90,7 @@ This removes everything `deploy.sh` created, including the blog data.
 - Admin through the SSM tunnel (`localhost:8080/ghost`): created the owner,
   logged in, and published a post. The post appears on the public site and in
   the Content API.
+- Not tested end-to-end: that a login from a foreign Origin is rejected; this relies on the nginx map in the admin server.
 
 ## Known limits
 
