@@ -148,7 +148,9 @@ def test_manager_sees_only_own_items_admin_sees_all(
     r = client.get(f"{API}/items/?limit=10000", headers=headers)
     assert r.status_code == 200
     assert admin_item_id not in {item["id"] for item in r.json()["data"]}
-    assert client.get(f"{API}/items/{admin_item_id}", headers=headers).status_code == 403
+    assert (
+        client.get(f"{API}/items/{admin_item_id}", headers=headers).status_code == 403
+    )
 
     # Admin keeps the old superuser behaviour: sees everyone's items.
     r = client.post(f"{API}/items/", headers=headers, json={"title": "manager item"})
@@ -231,7 +233,9 @@ def test_admin_cannot_change_own_role_or_active_status(
             f"{API}/users/{admin.id}", headers=superuser_token_headers, json=body
         )
         assert r.status_code == 403
-        assert r.json()["detail"] == "Admins cannot change their own role or active status"
+        assert (
+            r.json()["detail"] == "Admins cannot change their own role or active status"
+        )
 
     db.refresh(admin)
     assert admin.role == UserRole.admin

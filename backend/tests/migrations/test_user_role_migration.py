@@ -83,7 +83,9 @@ def test_migration_maps_is_superuser_to_role(migration_db: Engine) -> None:
 
     # Downgrade restores is_superuser from role; a manager becomes a regular user.
     with migration_db.begin() as conn:
-        conn.execute(text("UPDATE \"user\" SET role = 'manager' WHERE email = 'user@x.com'"))
+        conn.execute(
+            text("UPDATE \"user\" SET role = 'manager' WHERE email = 'user@x.com'")
+        )
     command.downgrade(cfg, PRE_ROLE_REVISION)
 
     with migration_db.connect() as conn:
