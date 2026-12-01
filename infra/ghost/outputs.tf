@@ -17,6 +17,6 @@ output "ssm_shell_cmd" {
 }
 
 output "ssm_admin_tunnel_cmd" {
-  description = "Forward localhost:2368 to Ghost admin; then open http://localhost:2368/ghost"
-  value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.ghost.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=2368,localPortNumber=2368"
+  description = "Forward localhost:8080 to the admin nginx; then open http://localhost:8080/ghost"
+  value       = "aws ssm start-session --region ${var.region} --target ${aws_instance.ghost.id} --document-name AWS-StartPortForwardingSession --parameters portNumber=8080,localPortNumber=8080"
 }

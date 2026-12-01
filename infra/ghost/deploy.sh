@@ -32,7 +32,7 @@ print_access() {
 Blog (public):     $BLOG_URL
 Shell (SSM):       $SSM_SHELL
 Admin tunnel:      $SSM_TUNNEL
-  then open        http://localhost:2368/ghost  (first visit: create the owner account)
+  then open        http://localhost:8080/ghost  (first visit: create the owner account)
 EOF
 }
 

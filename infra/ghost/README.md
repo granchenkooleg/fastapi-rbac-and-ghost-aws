@@ -6,10 +6,11 @@ it over HTTP. There is no SSH: admin access goes only through AWS Systems Manage
 
 ```
 reader ──HTTP :80──► Elastic IP ─► EC2 (Amazon Linux 2023, t3.small)
-                                     ├─ nginx :80      public blog; /ghost/* → 404
-                                     ├─ ghost :2368    bound to 127.0.0.1 only
-                                     └─ mysql 8.4      internal Docker network only
-admin ──SSM port-forward 2368──► http://localhost:2368/ghost
+                                     ├─ nginx :80              public blog; /ghost/* → 404
+                                     ├─ nginx 127.0.0.1:8080   admin, loopback only
+                                     ├─ ghost :2368            internal Docker network only
+                                     └─ mysql 8.4              internal Docker network only
+admin ──SSM port-forward 8080──► http://localhost:8080/ghost
 ```
 
 ## Prerequisites
@@ -42,10 +43,10 @@ Use the commands that `deploy.sh` printed. You can show them again with
 # Shell on the instance
 aws ssm start-session --region eu-central-1 --target <instance-id>
 
-# Ghost admin: forward localhost:2368, then open http://localhost:2368/ghost
+# Ghost admin: forward localhost:8080, then open http://localhost:8080/ghost
 aws ssm start-session --region eu-central-1 --target <instance-id> \
   --document-name AWS-StartPortForwardingSession \
-  --parameters portNumber=2368,localPortNumber=2368
+  --parameters portNumber=8080,localPortNumber=8080
 ```
 
 On your first visit to the admin, create the owner account. The bootstrap log is
@@ -65,12 +66,30 @@ This removes everything `deploy.sh` created, including the blog data.
   There is nothing to brute-force and no keys to rotate or leak.
 - Session Manager connects out from the instance's SSM agent. Access is controlled
   by IAM, and every session start is recorded in CloudTrail.
-- The Ghost admin panel and Admin API are blocked publicly by nginx. Ghost listens
-  only on the instance's loopback interface. This means only someone with IAM
+- The Ghost admin panel and Admin API are blocked publicly by nginx. The admin is
+  served by a second nginx server published only on the instance's loopback
+  (`127.0.0.1:8080`), which the tunnel reaches. This means only someone with IAM
   access can reach the admin, and nobody on the internet can claim the owner
   account on a fresh install.
+- Ghost accepts admin logins only from its own public URL. The loopback server
+  therefore presents tunnel requests as coming from that URL. This rewrite exists
+  only in the loopback server, never in the public one, and it applies only to
+  requests from `localhost:8080`.
 - The DB passwords are generated on the instance at boot. They are never in git,
   Terraform state, user data or logs.
+
+## Tested (2026-12-01, eu-central-1)
+
+- `./deploy.sh` created the stack and returned once the blog responded (200).
+- Public: `/` returns 200. `/ghost`, `/ghost/` and `/ghost/api/admin/*` return 404.
+  The Content API returns 200 with the site key, so theme search works.
+- Ports 22, 2368 and 8080 are closed from the internet.
+- On the instance (SSM): the EIP was attached before any download and the
+  compose sha256 check passed. The db, ghost and nginx containers are running.
+  Ghost has no host port, and nginx is published on `:80` and `127.0.0.1:8080` only.
+- Admin through the SSM tunnel (`localhost:8080/ghost`): created the owner,
+  logged in, and published a post. The post appears on the public site and in
+  the Content API.
 
 ## Known limits
 
