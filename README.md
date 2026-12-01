@@ -3,13 +3,52 @@
 [![Test Docker Compose](../../actions/workflows/test-docker-compose.yml/badge.svg)](../../actions/workflows/test-docker-compose.yml)
 [![Test Backend](../../actions/workflows/test-backend.yml/badge.svg)](../../actions/workflows/test-backend.yml)
 
-## User Roles: Demo Users
+## User Roles
 
-To try each role locally, start the stack (`docker compose watch`) and run:
+Every user has one role: `admin`, `manager` or `member`. The role replaces the old `is_superuser` flag. The backend enforces access. The frontend only hides what a role can't use and shows a "Not authorized" page.
+
+### Access Matrix
+
+| Action                                         | Admin | Manager | Member |
+| ---------------------------------------------- | :---: | :-----: | :----: |
+| View and update own profile, change password   |  yes  |   yes   |  yes   |
+| Delete own account                             |  no   |   yes   |  yes   |
+| Own items (create, view, edit, delete)         |  yes  |   yes   |  yes   |
+| Other users' items                             |  yes  |   no    |   no   |
+| View users (`GET /users/`, `GET /users/{id}`)  |  yes  |   yes   |   no   |
+| Create, edit, delete users; change roles       |  yes  |   no    |   no   |
+| View metrics (`GET /metrics/`)                 |  yes  |   yes   |   no   |
+
+The role checks live in `backend/app/api/deps.py` (`require_role`, `require_admin`, `require_admin_or_manager`). The user row is loaded from the database on every request, so a role change applies at once, even to tokens that were already issued. An admin can't change their own role or deactivate themselves.
+
+### 401 vs 403
+
+- **401 Not authenticated**: no token, an invalid or expired token, or a deleted or inactive user. The frontend logs the user out and goes to `/login`.
+- **403 Not allowed**: logged in, but the role isn't allowed. The frontend keeps the user logged in. It shows a "Not authorized" page on `/admin` and `/metrics`, or an error toast for an action.
+
+### API Change
+
+`is_superuser` is removed from `UserPublic`, `UserCreate` and `UserUpdate`, and `role` replaces it. API clients must send and read `role`. The frontend client in `frontend/src/client` is regenerated with `scripts/generate-client.sh`.
+
+### Frontend
+
+- `/admin` (users) and `/metrics` are guarded for admin and manager in the route's `beforeLoad`, so typing the URL directly is covered too. A member sees the "Not authorized" page and stays on the same URL.
+- A manager sees the users list read-only: no "Add User" button and no edit or delete menu.
+- A member sees no Admin or Metrics links in the sidebar.
+- The user forms have a Role select instead of the "Is superuser?" checkbox.
+- The role helpers are in `frontend/src/lib/roles.ts`.
+
+### Demo Users
+
+To try each role locally, start the stack, create the database tables and the first superuser, and then seed the demo users:
 
 ```bash
+docker compose up -d --build --wait backend
+docker compose run --rm backend bash scripts/prestart.sh
 docker compose exec backend python -m app.seed_demo_users
 ```
+
+`prestart.sh` runs the migrations (`alembic upgrade head`) and creates `FIRST_SUPERUSER`. No service runs it at startup, so on a new database the seed script fails with `relation "user" does not exist` until you run it. `--build` matters because the backend image contains the built frontend. Then open <http://localhost:8000>.
 
 | Email                      | Role    | Password            |
 | -------------------------- | ------- | ------------------- |
@@ -21,6 +60,27 @@ The password is a fixed demo value, not a secret. The script:
 
 - runs only when `FASTAPI_ENV=development` (the local `.env` / `compose.override.yml` default) and exits with an error otherwise;
 - is safe to re-run: existing emails are skipped, never updated, and `FIRST_SUPERUSER` is never changed.
+
+### Running the Backend Tests
+
+The root `scripts/test.sh` from upstream doesn't work here, for two reasons. The backend image doesn't contain `backend/tests/`. The script also runs `docker compose down -v`, which deletes the default `app-db-data` volume. Run the tests in a separate Compose project with the tests mounted:
+
+```bash
+COMPOSE_PROJECT_NAME=et-test docker compose build backend
+COMPOSE_PROJECT_NAME=et-test docker compose run --rm \
+  -v "$PWD/backend/tests:/app/backend/tests" backend \
+  bash -c 'bash scripts/prestart.sh && bash scripts/tests-start.sh'
+COMPOSE_PROJECT_NAME=et-test docker compose down -v --remove-orphans   # only the et-test volumes
+```
+
+`run` starts only the backend's dependency, the database, and no published port, so it works next to a running dev stack. Keep `COMPOSE_PROJECT_NAME=et-test` on every line. Without it, `down -v` deletes the dev database.
+
+### Known Limits
+
+- **Admins still see the "Danger zone" tab** in Settings. This is upstream behavior, and the frontend wasn't changed. The backend returns 403 ("Admins are not allowed to delete themselves"), and the user sees it as an error toast without being logged out.
+- **Deploying the migration**: migration `b7e3c1a9d2f4` maps `is_superuser` to `admin` or `member`, checks the counts, and then drops `is_superuser`. Old code that still reads `is_superuser` must not run during or after the migration, so stop the old backend before you run `prestart.sh`. If the counts don't match, the migration rolls back and `is_superuser` is kept. A downgrade maps `admin` back to `is_superuser`, and managers become regular users.
+- **Coverage**: the migration test brings `app/alembic` into coverage. The last local run measured 89% total, while the CI workflow `test-backend.yml` uses `--fail-under=90`. `pyproject.toml` was left unchanged on purpose.
+- **No e2e test for the manager role**: the private API used by the Playwright helpers can't set a role. The manager was checked by hand with `demo-manager@example.com`.
 
 ## Technology Stack and Features
 
