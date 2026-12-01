@@ -3,6 +3,25 @@
 [![Test Docker Compose](../../actions/workflows/test-docker-compose.yml/badge.svg)](../../actions/workflows/test-docker-compose.yml)
 [![Test Backend](../../actions/workflows/test-backend.yml/badge.svg)](../../actions/workflows/test-backend.yml)
 
+## User Roles: Demo Users
+
+To try each role locally, start the stack (`docker compose watch`) and run:
+
+```bash
+docker compose exec backend python -m app.seed_demo_users
+```
+
+| Email                      | Role    | Password            |
+| -------------------------- | ------- | ------------------- |
+| `demo-admin@example.com`   | admin   | `demo-password-123` |
+| `demo-manager@example.com` | manager | `demo-password-123` |
+| `demo-member@example.com`  | member  | `demo-password-123` |
+
+The password is a fixed demo value, not a secret. The script:
+
+- runs only when `FASTAPI_ENV=development` (the local `.env` / `compose.override.yml` default) and exits with an error otherwise;
+- is safe to re-run: existing emails are skipped, never updated, and `FIRST_SUPERUSER` is never changed.
+
 ## Technology Stack and Features
 
 - ⚡ [**FastAPI**](https://fastapi.tiangolo.com) for the Python backend API.
