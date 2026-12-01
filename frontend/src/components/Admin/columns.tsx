@@ -1,19 +1,14 @@
 import type { ColumnDef } from "@tanstack/react-table"
 
-import type { UserPublic, UserRole } from "@/client"
+import type { UserPublic } from "@/client"
 import type { DataTableFeatures } from "@/components/Common/DataTable"
 import { Badge } from "@/components/ui/badge"
+import { ROLE_LABELS } from "@/lib/roles"
 import { cn } from "@/lib/utils"
 import { UserActionsMenu } from "./UserActionsMenu"
 
 export type UserTableData = UserPublic & {
   isCurrentUser: boolean
-}
-
-const ROLE_LABELS: Record<UserRole, string> = {
-  admin: "Admin",
-  manager: "Manager",
-  member: "Member",
 }
 
 export const columns: ColumnDef<DataTableFeatures, UserTableData>[] = [

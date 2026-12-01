@@ -8,6 +8,18 @@ import { type UserPublic, type UserRole, UsersService } from "@/client"
 
 export const ADMIN_OR_MANAGER: UserRole[] = ["admin", "manager"]
 
+export const ROLES = [
+  "admin",
+  "manager",
+  "member",
+] as const satisfies readonly UserRole[]
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: "Admin",
+  manager: "Manager",
+  member: "Member",
+}
+
 export class ForbiddenError extends Error {
   constructor() {
     super("Not authorized")
