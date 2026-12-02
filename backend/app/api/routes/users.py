@@ -1,6 +1,7 @@
 import uuid
 from typing import Any
 
+import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import col, delete, func, select
 
@@ -18,17 +19,19 @@ from app.models import (
     Message,
     UpdatePassword,
     User,
+    UserAdminUpdate,
     UserCreate,
     UserPublic,
     UserRegister,
     UserRole,
     UsersPublic,
-    UserUpdate,
     UserUpdateMe,
 )
 from app.utils import generate_new_account_email, send_email
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+VERSION_CONFLICT = "This user was changed by someone else. Reload."
 
 
 @router.get(
@@ -93,6 +96,9 @@ def update_user_me(
                 status_code=409, detail="User with this email already exists"
             )
     user_data = user_in.model_dump(exclude_unset=True)
+    # Bump in SQL (no read-modify-write) so an admin form opened before this
+    # self-edit becomes stale and gets 409 instead of overwriting it.
+    user_data["version"] = User.version + 1
     current_user.sqlmodel_update(user_data)
     session.add(current_user)
     session.commit()
@@ -189,10 +195,13 @@ def update_user(
     session: SessionDep,
     current_user: CurrentUser,
     user_id: uuid.UUID,
-    user_in: UserUpdate,
+    user_in: UserAdminUpdate,
 ) -> Any:
     """
     Update a user.
+
+    `expected_version` is the `version` the edit form was loaded from. If the
+    user changed since then, nothing is written and the response is 409.
     """
 
     db_user = session.get(User, user_id)
@@ -218,7 +227,24 @@ def update_user(
                 status_code=409, detail="User with this email already exists"
             )
 
-    db_user = crud.update_user(session=session, db_user=db_user, user_in=user_in)
+    user_data = user_in.model_dump(exclude_unset=True, exclude={"expected_version"})
+    if "password" in user_data:
+        user_data["hashed_password"] = get_password_hash(user_data.pop("password"))
+    # Atomic compare-and-set: the version check and the write are one statement,
+    # so two concurrent saves from the same version can't both succeed.
+    result = session.exec(
+        sa.update(User)
+        .where(
+            col(User.id) == user_id,
+            col(User.version) == user_in.expected_version,
+        )
+        .values(**user_data, version=User.version + 1)
+    )
+    if result.rowcount == 0:
+        session.rollback()
+        raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
+    session.commit()
+    session.refresh(db_user)
     return db_user
 
 

@@ -56,6 +56,11 @@ class UserUpdate(SQLModel):
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
+# Admin PATCH /users/{id}: the version the edit form was loaded from.
+class UserAdminUpdate(UserUpdate):
+    expected_version: int = Field(ge=1)
+
+
 class UserUpdateMe(SQLModel):
     full_name: str | None = Field(default=None, max_length=255)
     email: EmailStr | None = Field(default=None, max_length=255)
@@ -71,6 +76,8 @@ class User(UserBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     hashed_password: str
     created_at: datetime | None = Field(default_factory=get_datetime_utc)
+    # Optimistic lock: bumped on every admin or self edit of the user.
+    version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
     items: list[Item] = Relationship(back_populates="owner", cascade_delete=True)
 
 
@@ -78,6 +85,7 @@ class User(UserBase, table=True):
 class UserPublic(UserBase):
     id: uuid.UUID
     created_at: datetime | None = None
+    version: int
 
 
 class UsersPublic(SQLModel):
