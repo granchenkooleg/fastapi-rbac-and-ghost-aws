@@ -1,11 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { AxiosError } from "axios"
 import { Pencil } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useForm } from "react-hook-form"
 import { z } from "zod"
 
-import { type UserPublic, UsersService } from "@/client"
+import { type UserAdminUpdate, type UserPublic, UsersService } from "@/client"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -59,6 +61,21 @@ const formSchema = z
 
 type FormData = z.infer<typeof formSchema>
 
+// Must match VERSION_CONFLICT in backend/app/api/routes/users.py.
+const VERSION_CONFLICT = "This user was changed by someone else. Reload."
+
+const isVersionConflict = (err: Error) =>
+  err instanceof AxiosError &&
+  err.response?.status === 409 &&
+  (err.response.data as { detail?: unknown })?.detail === VERSION_CONFLICT
+
+const toFormValues = (user: UserPublic): FormData => ({
+  email: user.email,
+  full_name: user.full_name ?? undefined,
+  role: user.role ?? "member",
+  is_active: user.is_active,
+})
+
 interface EditUserProps {
   user: UserPublic
   onSuccess: () => void
@@ -66,6 +83,11 @@ interface EditUserProps {
 
 const EditUser = ({ user, onSuccess }: EditUserProps) => {
   const [isOpen, setIsOpen] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  // The version the form was loaded from. Captured when the form is loaded,
+  // not read from `user` at submit: a background refetch of the users list
+  // would otherwise swap in the newer version and hide the conflict.
+  const loadedVersion = useRef(user.version)
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
@@ -73,42 +95,73 @@ const EditUser = ({ user, onSuccess }: EditUserProps) => {
     resolver: zodResolver(formSchema),
     mode: "onBlur",
     criteriaMode: "all",
-    defaultValues: {
-      email: user.email,
-      full_name: user.full_name ?? undefined,
-      role: user.role ?? "member",
-      is_active: user.is_active,
-    },
+    defaultValues: toFormValues(user),
   })
 
+  const loadForm = (fresh: UserPublic) => {
+    loadedVersion.current = fresh.version
+    form.reset(toFormValues(fresh))
+    setConflict(false)
+  }
+
+  const openDialog = () => {
+    loadForm(user)
+    setIsOpen(true)
+  }
+
   const mutation = useMutation({
-    mutationFn: (data: FormData) =>
-      UsersService.updateUser({ path: { user_id: user.id }, body: data }),
+    mutationFn: (body: UserAdminUpdate) =>
+      UsersService.updateUser({ path: { user_id: user.id }, body }),
     onSuccess: () => {
       showSuccessToast("User updated successfully")
       setIsOpen(false)
       onSuccess()
     },
-    onError: handleError.bind(showErrorToast),
+    onError: (err) => {
+      if (isVersionConflict(err)) {
+        setConflict(true)
+      } else {
+        handleError.call(showErrorToast, err)
+      }
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["users"] })
     },
   })
 
+  // Reload discards the edits and loads the latest saved user.
+  const reload = useMutation({
+    mutationFn: async () =>
+      (await UsersService.readUserById({ path: { user_id: user.id } })).data,
+    onSuccess: loadForm,
+    onError: handleError.bind(showErrorToast),
+  })
+
   const onSubmit = (data: FormData) => {
-    // exclude confirm_password from submission data and remove password if empty
-    const { confirm_password: _, ...submitData } = data
-    if (!submitData.password) {
-      delete submitData.password
+    // Send only the fields the admin changed, so an untouched field can't
+    // overwrite a newer value. A typed password is always a change.
+    const dirty = form.formState.dirtyFields
+    const body: UserAdminUpdate = { expected_version: loadedVersion.current }
+    if (dirty.email) body.email = data.email
+    if (dirty.full_name) body.full_name = data.full_name
+    if (dirty.role) body.role = data.role
+    if (dirty.is_active) body.is_active = data.is_active
+    if (data.password) body.password = data.password
+
+    if (Object.keys(body).length === 1) {
+      // Nothing changed: no request, no version bump.
+      setIsOpen(false)
+      onSuccess()
+      return
     }
-    mutation.mutate(submitData)
+    mutation.mutate(body)
   }
 
   return (
     <Dialog open={isOpen} onOpenChange={setIsOpen}>
       <DropdownMenuItem
         onSelect={(e) => e.preventDefault()}
-        onClick={() => setIsOpen(true)}
+        onClick={openDialog}
       >
         <Pencil />
         Edit User
@@ -123,6 +176,23 @@ const EditUser = ({ user, onSuccess }: EditUserProps) => {
               </DialogDescription>
             </DialogHeader>
             <div className="grid gap-4 py-4">
+              {conflict && (
+                <Alert variant="destructive">
+                  <AlertDescription className="flex items-center justify-between gap-3">
+                    {VERSION_CONFLICT}
+                    <LoadingButton
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      loading={reload.isPending}
+                      onClick={() => reload.mutate()}
+                    >
+                      Reload
+                    </LoadingButton>
+                  </AlertDescription>
+                </Alert>
+              )}
+
               <FormField
                 control={form.control}
                 name="email"
@@ -242,7 +312,11 @@ const EditUser = ({ user, onSuccess }: EditUserProps) => {
                   Cancel
                 </Button>
               </DialogClose>
-              <LoadingButton type="submit" loading={mutation.isPending}>
+              <LoadingButton
+                type="submit"
+                loading={mutation.isPending}
+                disabled={conflict}
+              >
                 Save
               </LoadingButton>
             </DialogFooter>

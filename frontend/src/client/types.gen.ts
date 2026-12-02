@@ -207,6 +207,33 @@ export type UpdatePassword = {
 };
 
 /**
+ * UserAdminUpdate
+ */
+export type UserAdminUpdate = {
+    /**
+     * Email
+     */
+    email?: string | null;
+    /**
+     * Is Active
+     */
+    is_active?: boolean | null;
+    role?: UserRole | null;
+    /**
+     * Full Name
+     */
+    full_name?: string | null;
+    /**
+     * Password
+     */
+    password?: string | null;
+    /**
+     * Expected Version
+     */
+    expected_version: number;
+};
+
+/**
  * UserCreate
  */
 export type UserCreate = {
@@ -254,6 +281,10 @@ export type UserPublic = {
      * Created At
      */
     created_at?: string | null;
+    /**
+     * Version
+     */
+    version: number;
 };
 
 /**
@@ -278,29 +309,6 @@ export type UserRegister = {
  * UserRole
  */
 export type UserRole = 'admin' | 'manager' | 'member';
-
-/**
- * UserUpdate
- */
-export type UserUpdate = {
-    /**
-     * Email
-     */
-    email?: string | null;
-    /**
-     * Is Active
-     */
-    is_active?: boolean | null;
-    role?: UserRole | null;
-    /**
-     * Full Name
-     */
-    full_name?: string | null;
-    /**
-     * Password
-     */
-    password?: string | null;
-};
 
 /**
  * UserUpdateMe
@@ -711,7 +719,7 @@ export type usersReadUserByIdResponses = {
 export type usersReadUserByIdResponse = usersReadUserByIdResponses[keyof usersReadUserByIdResponses];
 
 export type usersUpdateUserData = {
-    body: UserUpdate;
+    body: UserAdminUpdate;
     path: {
         /**
          * User Id

@@ -242,6 +242,9 @@ export class UsersService {
      * Update User
      *
      * Update a user.
+     *
+     * `expected_version` is the `version` the edit form was loaded from. If the
+     * user changed since then, nothing is written and the response is 409.
      */
     public static updateUser<ThrowOnError extends boolean = true>(options: Options<usersUpdateUserData, ThrowOnError>) {
         return (options.client ?? client).patch<usersUpdateUserResponses, usersUpdateUserErrors, ThrowOnError>({
