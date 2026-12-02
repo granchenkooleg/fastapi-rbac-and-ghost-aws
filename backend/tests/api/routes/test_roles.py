@@ -37,7 +37,7 @@ def test_demotion_applies_to_existing_token(
     r = client.patch(
         f"{API}/users/{user.id}",
         headers=superuser_token_headers,
-        json={"role": "member"},
+        json={"role": "member", "expected_version": user.version},
     )
     assert r.status_code == 200
 
@@ -57,7 +57,7 @@ def test_deactivation_applies_to_existing_token(
     r = client.patch(
         f"{API}/users/{user.id}",
         headers=superuser_token_headers,
-        json={"is_active": False},
+        json={"is_active": False, "expected_version": user.version},
     )
     assert r.status_code == 200
 
@@ -124,7 +124,8 @@ def test_manager_cannot_create_update_or_delete_users(
     )
     assert r.status_code == 403
     for body in ({"role": "admin"}, {"is_active": False}, {"full_name": "x"}):
-        r = client.patch(f"{API}/users/{target.id}", headers=headers, json=body)
+        json = {**body, "expected_version": target.version}
+        r = client.patch(f"{API}/users/{target.id}", headers=headers, json=json)
         assert r.status_code == 403
     assert client.delete(f"{API}/users/{target.id}", headers=headers).status_code == 403
 
@@ -165,7 +166,11 @@ def test_manager_cannot_raise_own_role(
     client: TestClient, db: Session, manager: Auth
 ) -> None:
     user, headers = manager
-    r = client.patch(f"{API}/users/{user.id}", headers=headers, json={"role": "admin"})
+    r = client.patch(
+        f"{API}/users/{user.id}",
+        headers=headers,
+        json={"role": "admin", "expected_version": user.version},
+    )
     assert r.status_code == 403
     db.refresh(user)
     assert user.role == UserRole.manager
@@ -199,7 +204,12 @@ def test_member_cannot_raise_own_role(
     assert r.json()["full_name"] == "Me"
 
     # The admin endpoint is closed to members, including for themselves.
-    r = client.patch(f"{API}/users/{user.id}", headers=headers, json={"role": "admin"})
+    db.refresh(user)
+    r = client.patch(
+        f"{API}/users/{user.id}",
+        headers=headers,
+        json={"role": "admin", "expected_version": user.version},
+    )
     assert r.status_code == 403
 
     db.refresh(user)
@@ -227,10 +237,12 @@ def test_admin_cannot_change_own_role_or_active_status(
 ) -> None:
     admin = crud.get_user_by_email(session=db, email=settings.FIRST_SUPERUSER)
     assert admin
+    db.refresh(admin)  # the shared session may hold an older version
 
     for body in ({"role": "member"}, {"is_active": False}):
+        json = {**body, "expected_version": admin.version}
         r = client.patch(
-            f"{API}/users/{admin.id}", headers=superuser_token_headers, json=body
+            f"{API}/users/{admin.id}", headers=superuser_token_headers, json=json
         )
         assert r.status_code == 403
         assert (
@@ -245,6 +257,11 @@ def test_admin_cannot_change_own_role_or_active_status(
     r = client.patch(
         f"{API}/users/{admin.id}",
         headers=superuser_token_headers,
-        json={"role": "admin", "is_active": True, "full_name": admin.full_name},
+        json={
+            "role": "admin",
+            "is_active": True,
+            "full_name": admin.full_name,
+            "expected_version": admin.version,
+        },
     )
     assert r.status_code == 200
