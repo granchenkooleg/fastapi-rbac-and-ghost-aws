@@ -1,13 +1,15 @@
 import { useSuspenseQuery } from "@tanstack/react-query"
-import { createFileRoute, redirect } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
 import { Suspense } from "react"
 
 import { type UserPublic, UsersService } from "@/client"
 import AddUser from "@/components/Admin/AddUser"
 import { columns, type UserTableData } from "@/components/Admin/columns"
 import { DataTable } from "@/components/Common/DataTable"
+import { RoleGuardError } from "@/components/Common/NotAuthorized"
 import PendingUsers from "@/components/Pending/PendingUsers"
 import useAuth from "@/hooks/useAuth"
+import { ADMIN_OR_MANAGER, requireRole } from "@/lib/roles"
 
 function getUsersQueryOptions() {
   return {
@@ -19,14 +21,9 @@ function getUsersQueryOptions() {
 
 export const Route = createFileRoute("/_layout/admin")({
   component: Admin,
-  beforeLoad: async () => {
-    const { data: user } = await UsersService.readUserMe()
-    if (!user.is_superuser) {
-      throw redirect({
-        to: "/",
-      })
-    }
-  },
+  // Admin and Manager can view users; only Admin can change them.
+  beforeLoad: () => requireRole(ADMIN_OR_MANAGER),
+  errorComponent: RoleGuardError,
   head: () => ({
     meta: [
       {
@@ -57,16 +54,21 @@ function UsersTable() {
 }
 
 function Admin() {
+  const { user: currentUser } = useAuth()
+  const isAdmin = currentUser?.role === "admin"
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Users</h1>
           <p className="text-muted-foreground">
-            Manage user accounts and permissions
+            {isAdmin
+              ? "Manage user accounts and permissions"
+              : "View user accounts"}
           </p>
         </div>
-        <AddUser />
+        {isAdmin && <AddUser />}
       </div>
       <UsersTable />
     </div>

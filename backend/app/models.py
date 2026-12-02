@@ -1,6 +1,8 @@
 import uuid
 from datetime import UTC, datetime
+from enum import StrEnum
 
+import sqlalchemy as sa
 from pydantic import EmailStr
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -9,11 +11,28 @@ def get_datetime_utc() -> datetime:
     return datetime.now(UTC)
 
 
+class UserRole(StrEnum):
+    admin = "admin"
+    manager = "manager"
+    member = "member"
+
+
 # Shared properties
 class UserBase(SQLModel):
     email: EmailStr = Field(unique=True, index=True, max_length=255)
     is_active: bool = True
-    is_superuser: bool = False
+    # Stored as VARCHAR(20) + CHECK constraint ck_user_role (see migration).
+    # native_enum=False: no Postgres enum type, but values load as UserRole.
+    role: UserRole = Field(
+        default=UserRole.member,
+        sa_type=sa.Enum(
+            UserRole,
+            native_enum=False,
+            length=20,
+            values_callable=lambda roles: [r.value for r in roles],
+        ),
+        sa_column_kwargs={"server_default": UserRole.member.value},
+    )
     full_name: str | None = Field(default=None, max_length=255)
 
 
@@ -32,7 +51,7 @@ class UserRegister(SQLModel):
 class UserUpdate(SQLModel):
     email: EmailStr | None = Field(default=None, max_length=255)
     is_active: bool | None = None
-    is_superuser: bool | None = None
+    role: UserRole | None = None
     full_name: str | None = Field(default=None, max_length=255)
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
@@ -103,6 +122,12 @@ class ItemPublic(ItemBase):
 class ItemsPublic(SQLModel):
     data: list[ItemPublic]
     count: int
+
+
+class Metrics(SQLModel):
+    total_users: int
+    active_users: int
+    users_by_role: dict[str, int]
 
 
 # Generic message
