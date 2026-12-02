@@ -1,0 +1,9 @@
+# Terraform working dir and local state (state may contain sensitive data)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+crash.log
+crash.*.log
+# .terraform.lock.hcl is intentionally committed (pins provider checksums)
