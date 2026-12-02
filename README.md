@@ -75,6 +75,10 @@ COMPOSE_PROJECT_NAME=et-test docker compose down -v --remove-orphans   # only th
 
 `run` starts only the backend's dependency, the database, and no published port, so it works next to a running dev stack. Keep `COMPOSE_PROJECT_NAME=et-test` on every line. Without it, `down -v` deletes the dev database.
 
+### Concurrent Edits
+
+Every user has a `version` (in `UserPublic`), and each admin or self edit increases it. The admin `PATCH /users/{id}` requires `expected_version`, the version the form was loaded from. The check and the write are one `UPDATE ... WHERE id = ... AND version = ...`. If someone saved the user in between, nothing is written and the API returns 409 "This user was changed by someone else. Reload.", so a stale form can't restore a revoked role or `is_active`. The edit dialog sends only the changed fields and offers a Reload button on 409. Migration `c4f8a2d61e93` adds the column with default 1 and is safe on a populated database.
+
 ### Known Limits
 
 - **Admins still see the "Danger zone" tab** in Settings. This is upstream behavior, and the frontend wasn't changed. The backend returns 403 ("Admins are not allowed to delete themselves"), and the user sees it as an error toast without being logged out.
