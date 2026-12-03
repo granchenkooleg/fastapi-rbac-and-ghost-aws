@@ -1,6 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { AxiosError } from "axios"
 import { Pencil } from "lucide-react"
 import { useRef, useState } from "react"
 import { useForm } from "react-hook-form"
@@ -38,6 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import useCustomToast from "@/hooks/useCustomToast"
+import { isVersionConflict, VERSION_CONFLICT } from "@/lib/conflict"
 import { ROLE_LABELS, ROLES } from "@/lib/roles"
 import { handleError } from "@/utils"
 
@@ -61,14 +61,6 @@ const formSchema = z
 
 type FormData = z.infer<typeof formSchema>
 
-// Must match VERSION_CONFLICT in backend/app/api/routes/users.py.
-const VERSION_CONFLICT = "This user was changed by someone else. Reload."
-
-const isVersionConflict = (err: Error) =>
-  err instanceof AxiosError &&
-  err.response?.status === 409 &&
-  (err.response.data as { detail?: unknown })?.detail === VERSION_CONFLICT
-
 const toFormValues = (user: UserPublic): FormData => ({
   email: user.email,
   full_name: user.full_name ?? undefined,
@@ -84,10 +76,15 @@ interface EditUserProps {
 const EditUser = ({ user, onSuccess }: EditUserProps) => {
   const [isOpen, setIsOpen] = useState(false)
   const [conflict, setConflict] = useState(false)
-  // The version the form was loaded from. Captured when the form is loaded,
+  // The versions the form was loaded from. Captured when the form is loaded,
   // not read from `user` at submit: a background refetch of the users list
-  // would otherwise swap in the newer version and hide the conflict.
-  const loadedVersion = useRef(user.version)
+  // would otherwise swap in the newer versions and hide the conflict.
+  // access_version guards role and active status; profile_version guards
+  // email, name and password.
+  const loadedVersions = useRef({
+    access: user.access_version,
+    profile: user.profile_version,
+  })
   const queryClient = useQueryClient()
   const { showSuccessToast, showErrorToast } = useCustomToast()
 
@@ -99,7 +96,10 @@ const EditUser = ({ user, onSuccess }: EditUserProps) => {
   })
 
   const loadForm = (fresh: UserPublic) => {
-    loadedVersion.current = fresh.version
+    loadedVersions.current = {
+      access: fresh.access_version,
+      profile: fresh.profile_version,
+    }
     form.reset(toFormValues(fresh))
     setConflict(false)
   }
@@ -140,19 +140,27 @@ const EditUser = ({ user, onSuccess }: EditUserProps) => {
   const onSubmit = (data: FormData) => {
     // Send only the fields the admin changed, so an untouched field can't
     // overwrite a newer value. A typed password is always a change.
+    // Each group sends the version it was loaded from, and only when one of
+    // its fields changed.
     const dirty = form.formState.dirtyFields
-    const body: UserAdminUpdate = { expected_version: loadedVersion.current }
-    if (dirty.email) body.email = data.email
-    if (dirty.full_name) body.full_name = data.full_name
+    const body: UserAdminUpdate = {}
     if (dirty.role) body.role = data.role
     if (dirty.is_active) body.is_active = data.is_active
+    if (dirty.email) body.email = data.email
+    if (dirty.full_name) body.full_name = data.full_name
     if (data.password) body.password = data.password
 
-    if (Object.keys(body).length === 1) {
+    if (Object.keys(body).length === 0) {
       // Nothing changed: no request, no version bump.
       setIsOpen(false)
       onSuccess()
       return
+    }
+    if (dirty.role || dirty.is_active) {
+      body.expected_access_version = loadedVersions.current.access
+    }
+    if (dirty.email || dirty.full_name || data.password) {
+      body.expected_profile_version = loadedVersions.current.profile
     }
     mutation.mutate(body)
   }

@@ -179,6 +179,10 @@ export class UsersService {
      * Update Password Me
      *
      * Update own password.
+     *
+     * The current password is checked against the user as loaded by this
+     * request; if the password or profile changed since, nothing is written and
+     * the response is 409.
      */
     public static updatePasswordMe<ThrowOnError extends boolean = true>(options: Options<usersUpdatePasswordMeData, ThrowOnError>) {
         return (options.client ?? client).patch<usersUpdatePasswordMeResponses, usersUpdatePasswordMeErrors, ThrowOnError>({
@@ -243,8 +247,11 @@ export class UsersService {
      *
      * Update a user.
      *
-     * `expected_version` is the `version` the edit form was loaded from. If the
-     * user changed since then, nothing is written and the response is 409.
+     * `expected_access_version` (for role, is_active) and
+     * `expected_profile_version` (for email, full_name, password) are the
+     * versions the edit form was loaded from. Each is required, and checked, only
+     * when a field of its group is sent. If a checked group changed since, nothing
+     * is written and the response is 409.
      */
     public static updateUser<ThrowOnError extends boolean = true>(options: Options<usersUpdateUserData, ThrowOnError>) {
         return (options.client ?? client).patch<usersUpdateUserResponses, usersUpdateUserErrors, ThrowOnError>({

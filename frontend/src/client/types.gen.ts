@@ -228,9 +228,13 @@ export type UserAdminUpdate = {
      */
     password?: string | null;
     /**
-     * Expected Version
+     * Expected Access Version
      */
-    expected_version: number;
+    expected_access_version?: number | null;
+    /**
+     * Expected Profile Version
+     */
+    expected_profile_version?: number | null;
 };
 
 /**
@@ -282,9 +286,13 @@ export type UserPublic = {
      */
     created_at?: string | null;
     /**
-     * Version
+     * Access Version
      */
-    version: number;
+    access_version: number;
+    /**
+     * Profile Version
+     */
+    profile_version: number;
 };
 
 /**
@@ -322,6 +330,10 @@ export type UserUpdateMe = {
      * Email
      */
     email?: string | null;
+    /**
+     * Expected Profile Version
+     */
+    expected_profile_version?: number | null;
 };
 
 /**
