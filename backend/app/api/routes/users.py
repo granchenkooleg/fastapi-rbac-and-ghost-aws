@@ -1,7 +1,6 @@
 import uuid
 from typing import Any
 
-import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException
 from sqlmodel import col, delete, func, select
 
@@ -95,13 +94,18 @@ def update_user_me(
             raise HTTPException(
                 status_code=409, detail="User with this email already exists"
             )
-    user_data = user_in.model_dump(exclude_unset=True)
-    # Bump in SQL (no read-modify-write) so an admin form opened before this
-    # self-edit becomes stale and gets 409 instead of overwriting it.
-    user_data["version"] = User.version + 1
-    current_user.sqlmodel_update(user_data)
-    session.add(current_user)
-    session.commit()
+    values = user_in.model_dump(
+        exclude_unset=True, exclude={"expected_profile_version"}
+    )
+    if not values:
+        return current_user
+    if not crud.update_user_columns(
+        session=session,
+        user_id=current_user.id,
+        values=values,
+        expected_profile_version=user_in.expected_profile_version,
+    ):
+        raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
     session.refresh(current_user)
     return current_user
 
@@ -112,7 +116,12 @@ def update_password_me(
 ) -> Any:
     """
     Update own password.
+
+    The current password is checked against the user as loaded by this
+    request; if the password or profile changed since, nothing is written and
+    the response is 409.
     """
+    loaded_profile_version = current_user.profile_version
     verified, _ = verify_password(body.current_password, current_user.hashed_password)
     if not verified:
         raise HTTPException(status_code=400, detail="Incorrect password")
@@ -120,10 +129,13 @@ def update_password_me(
         raise HTTPException(
             status_code=400, detail="New password cannot be the same as the current one"
         )
-    hashed_password = get_password_hash(body.new_password)
-    current_user.hashed_password = hashed_password
-    session.add(current_user)
-    session.commit()
+    if not crud.update_user_columns(
+        session=session,
+        user_id=current_user.id,
+        values={"hashed_password": get_password_hash(body.new_password)},
+        expected_profile_version=loaded_profile_version,
+    ):
+        raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
     return Message(message="Password updated successfully")
 
 
@@ -200,8 +212,11 @@ def update_user(
     """
     Update a user.
 
-    `expected_version` is the `version` the edit form was loaded from. If the
-    user changed since then, nothing is written and the response is 409.
+    `expected_access_version` (for role, is_active) and
+    `expected_profile_version` (for email, full_name, password) are the
+    versions the edit form was loaded from. Each is required, and checked, only
+    when a field of its group is sent. If a checked group changed since, nothing
+    is written and the response is 409.
     """
 
     db_user = session.get(User, user_id)
@@ -227,23 +242,22 @@ def update_user(
                 status_code=409, detail="User with this email already exists"
             )
 
-    user_data = user_in.model_dump(exclude_unset=True, exclude={"expected_version"})
-    if "password" in user_data:
-        user_data["hashed_password"] = get_password_hash(user_data.pop("password"))
-    # Atomic compare-and-set: the version check and the write are one statement,
-    # so two concurrent saves from the same version can't both succeed.
-    result = session.exec(
-        sa.update(User)
-        .where(
-            col(User.id) == user_id,
-            col(User.version) == user_in.expected_version,
-        )
-        .values(**user_data, version=User.version + 1)
+    values = user_in.model_dump(
+        exclude_unset=True,
+        exclude={"expected_access_version", "expected_profile_version"},
     )
-    if result.rowcount == 0:
-        session.rollback()
+    if "password" in values:
+        values["hashed_password"] = get_password_hash(values.pop("password"))
+    if not values:
+        return db_user
+    if not crud.update_user_columns(
+        session=session,
+        user_id=user_id,
+        values=values,
+        expected_access_version=user_in.expected_access_version,
+        expected_profile_version=user_in.expected_profile_version,
+    ):
         raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
-    session.commit()
     session.refresh(db_user)
     return db_user
 

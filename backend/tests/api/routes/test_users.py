@@ -203,7 +203,14 @@ def test_update_user_me(
 ) -> None:
     full_name = "Updated Name"
     email = random_email()
-    data = {"full_name": full_name, "email": email}
+    me = client.get(
+        f"{settings.API_V1_STR}/users/me", headers=normal_user_token_headers
+    )
+    data = {
+        "full_name": full_name,
+        "email": email,
+        "expected_profile_version": me.json()["profile_version"],
+    }
     r = client.patch(
         f"{settings.API_V1_STR}/users/me",
         headers=normal_user_token_headers,
@@ -287,7 +294,13 @@ def test_update_user_me_email_exists(
     user_in = UserCreate(email=username, password=password)
     user = crud.create_user(session=db, user_create=user_in)
 
-    data = {"email": user.email}
+    me = client.get(
+        f"{settings.API_V1_STR}/users/me", headers=normal_user_token_headers
+    )
+    data = {
+        "email": user.email,
+        "expected_profile_version": me.json()["profile_version"],
+    }
     r = client.patch(
         f"{settings.API_V1_STR}/users/me",
         headers=normal_user_token_headers,
@@ -363,7 +376,10 @@ def test_update_user(
     user_in = UserCreate(email=username, password=password)
     user = crud.create_user(session=db, user_create=user_in)
 
-    data = {"full_name": "Updated_full_name", "expected_version": user.version}
+    data = {
+        "full_name": "Updated_full_name",
+        "expected_profile_version": user.profile_version,
+    }
     r = client.patch(
         f"{settings.API_V1_STR}/users/{user.id}",
         headers=superuser_token_headers,
@@ -392,7 +408,7 @@ def test_update_user_name_keeps_role(
     r = client.patch(
         f"{settings.API_V1_STR}/users/{user.id}",
         headers=superuser_token_headers,
-        json={"full_name": "Renamed", "expected_version": user.version},
+        json={"full_name": "Renamed", "expected_profile_version": user.profile_version},
     )
     assert r.status_code == 200
     assert r.json()["role"] == "manager"
@@ -404,7 +420,7 @@ def test_update_user_name_keeps_role(
 def test_update_user_not_exists(
     client: TestClient, superuser_token_headers: dict[str, str]
 ) -> None:
-    data = {"full_name": "Updated_full_name", "expected_version": 1}
+    data = {"full_name": "Updated_full_name", "expected_profile_version": 1}
     r = client.patch(
         f"{settings.API_V1_STR}/users/{uuid.uuid4()}",
         headers=superuser_token_headers,
@@ -427,7 +443,7 @@ def test_update_user_email_exists(
     user_in2 = UserCreate(email=username2, password=password2)
     user2 = crud.create_user(session=db, user_create=user_in2)
 
-    data = {"email": user2.email, "expected_version": user.version}
+    data = {"email": user2.email, "expected_profile_version": user.profile_version}
     r = client.patch(
         f"{settings.API_V1_STR}/users/{user.id}",
         headers=superuser_token_headers,
