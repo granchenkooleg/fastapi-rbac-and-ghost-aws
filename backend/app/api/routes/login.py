@@ -9,7 +9,8 @@ from app import crud
 from app.api.deps import CurrentUser, SessionDep, require_admin
 from app.core import security
 from app.core.config import settings
-from app.models import Message, NewPassword, Token, UserPublic, UserUpdate
+from app.core.security import get_password_hash
+from app.models import Message, NewPassword, Token, UserPublic
 from app.utils import (
     generate_password_reset_token,
     generate_reset_password_email,
@@ -88,12 +89,14 @@ def reset_password(session: SessionDep, body: NewPassword) -> Message:
         raise HTTPException(status_code=400, detail="Invalid token")
     elif not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
-    user_in_update = UserUpdate(password=body.new_password)
-    crud.update_user(
+    # No version check: the reset token is the proof. The bump makes edit forms
+    # opened before the reset stale, so they can't overwrite the new password.
+    if not crud.update_user_columns(
         session=session,
-        db_user=user,
-        user_in=user_in_update,
-    )
+        user_id=user.id,
+        values={"hashed_password": get_password_hash(body.new_password)},
+    ):
+        raise HTTPException(status_code=400, detail="Invalid token")
     return Message(message="Password updated successfully")
 
 

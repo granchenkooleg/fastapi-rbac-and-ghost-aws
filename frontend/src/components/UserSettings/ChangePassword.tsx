@@ -15,6 +15,7 @@ import {
 import { LoadingButton } from "@/components/ui/loading-button"
 import { PasswordInput } from "@/components/ui/password-input"
 import useCustomToast from "@/hooks/useCustomToast"
+import { isVersionConflict } from "@/lib/conflict"
 import { handleError } from "@/utils"
 
 const formSchema = z
@@ -58,7 +59,17 @@ const ChangePassword = () => {
       showSuccessToast("Password updated successfully")
       form.reset()
     },
-    onError: handleError.bind(showErrorToast),
+    onError: (err) => {
+      // The password or profile changed during this request, for example an
+      // admin reset it. Nothing was saved.
+      if (isVersionConflict(err)) {
+        showErrorToast(
+          "Your account was changed elsewhere. Reload the page and try again.",
+        )
+      } else {
+        handleError.call(showErrorToast, err)
+      }
+    },
   })
 
   const onSubmit = async (data: FormData) => {

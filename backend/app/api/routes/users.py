@@ -18,17 +18,19 @@ from app.models import (
     Message,
     UpdatePassword,
     User,
+    UserAdminUpdate,
     UserCreate,
     UserPublic,
     UserRegister,
     UserRole,
     UsersPublic,
-    UserUpdate,
     UserUpdateMe,
 )
 from app.utils import generate_new_account_email, send_email
 
 router = APIRouter(prefix="/users", tags=["users"])
+
+VERSION_CONFLICT = "This user was changed by someone else. Reload."
 
 
 @router.get(
@@ -92,10 +94,18 @@ def update_user_me(
             raise HTTPException(
                 status_code=409, detail="User with this email already exists"
             )
-    user_data = user_in.model_dump(exclude_unset=True)
-    current_user.sqlmodel_update(user_data)
-    session.add(current_user)
-    session.commit()
+    values = user_in.model_dump(
+        exclude_unset=True, exclude={"expected_profile_version"}
+    )
+    if not values:
+        return current_user
+    if not crud.update_user_columns(
+        session=session,
+        user_id=current_user.id,
+        values=values,
+        expected_profile_version=user_in.expected_profile_version,
+    ):
+        raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
     session.refresh(current_user)
     return current_user
 
@@ -106,7 +116,12 @@ def update_password_me(
 ) -> Any:
     """
     Update own password.
+
+    The current password is checked against the user as loaded by this
+    request; if the password or profile changed since, nothing is written and
+    the response is 409.
     """
+    loaded_profile_version = current_user.profile_version
     verified, _ = verify_password(body.current_password, current_user.hashed_password)
     if not verified:
         raise HTTPException(status_code=400, detail="Incorrect password")
@@ -114,10 +129,13 @@ def update_password_me(
         raise HTTPException(
             status_code=400, detail="New password cannot be the same as the current one"
         )
-    hashed_password = get_password_hash(body.new_password)
-    current_user.hashed_password = hashed_password
-    session.add(current_user)
-    session.commit()
+    if not crud.update_user_columns(
+        session=session,
+        user_id=current_user.id,
+        values={"hashed_password": get_password_hash(body.new_password)},
+        expected_profile_version=loaded_profile_version,
+    ):
+        raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
     return Message(message="Password updated successfully")
 
 
@@ -189,10 +207,16 @@ def update_user(
     session: SessionDep,
     current_user: CurrentUser,
     user_id: uuid.UUID,
-    user_in: UserUpdate,
+    user_in: UserAdminUpdate,
 ) -> Any:
     """
     Update a user.
+
+    `expected_access_version` (for role, is_active) and
+    `expected_profile_version` (for email, full_name, password) are the
+    versions the edit form was loaded from. Each is required, and checked, only
+    when a field of its group is sent. If a checked group changed since, nothing
+    is written and the response is 409.
     """
 
     db_user = session.get(User, user_id)
@@ -218,7 +242,23 @@ def update_user(
                 status_code=409, detail="User with this email already exists"
             )
 
-    db_user = crud.update_user(session=session, db_user=db_user, user_in=user_in)
+    values = user_in.model_dump(
+        exclude_unset=True,
+        exclude={"expected_access_version", "expected_profile_version"},
+    )
+    if "password" in values:
+        values["hashed_password"] = get_password_hash(values.pop("password"))
+    if not values:
+        return db_user
+    if not crud.update_user_columns(
+        session=session,
+        user_id=user_id,
+        values=values,
+        expected_access_version=user_in.expected_access_version,
+        expected_profile_version=user_in.expected_profile_version,
+    ):
+        raise HTTPException(status_code=409, detail=VERSION_CONFLICT)
+    session.refresh(db_user)
     return db_user
 
 

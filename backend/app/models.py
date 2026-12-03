@@ -1,9 +1,10 @@
 import uuid
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Self
 
 import sqlalchemy as sa
-from pydantic import EmailStr
+from pydantic import EmailStr, model_validator
 from sqlmodel import Field, Relationship, SQLModel
 
 
@@ -56,9 +57,58 @@ class UserUpdate(SQLModel):
     password: str | None = Field(default=None, min_length=8, max_length=128)
 
 
+# Optimistic locking of user edits, in two groups that change independently:
+# - access_version: role and is_active. Only admin edits of those bump it.
+# - profile_version: email, full_name and password. Every write of those bumps
+#   it, so a user's own edits never make an admin's revocation fail.
+ACCESS_FIELDS = frozenset({"role", "is_active"})
+PROFILE_FIELDS = frozenset({"email", "full_name", "password"})
+# Postgres INTEGER. A larger expected version is a 422, not a database error.
+MAX_VERSION = 2**31 - 1
+
+
+def _require_version(
+    model: SQLModel, fields: frozenset[str], expected: int | None, name: str
+) -> None:
+    sent = sorted(model.model_fields_set & fields)
+    if sent and expected is None:
+        raise ValueError(f"{name} is required when sending {', '.join(sent)}")
+
+
+# Admin PATCH /users/{id}. Each expected version is the one the edit form was
+# loaded from, required only when a field of its group is sent.
+class UserAdminUpdate(UserUpdate):
+    expected_access_version: int | None = Field(default=None, ge=1, le=MAX_VERSION)
+    expected_profile_version: int | None = Field(default=None, ge=1, le=MAX_VERSION)
+
+    @model_validator(mode="after")
+    def _require_expected_versions(self) -> Self:
+        _require_version(
+            self, ACCESS_FIELDS, self.expected_access_version, "expected_access_version"
+        )
+        _require_version(
+            self,
+            PROFILE_FIELDS,
+            self.expected_profile_version,
+            "expected_profile_version",
+        )
+        return self
+
+
 class UserUpdateMe(SQLModel):
     full_name: str | None = Field(default=None, max_length=255)
     email: EmailStr | None = Field(default=None, max_length=255)
+    expected_profile_version: int | None = Field(default=None, ge=1, le=MAX_VERSION)
+
+    @model_validator(mode="after")
+    def _require_expected_version(self) -> Self:
+        _require_version(
+            self,
+            PROFILE_FIELDS,
+            self.expected_profile_version,
+            "expected_profile_version",
+        )
+        return self
 
 
 class UpdatePassword(SQLModel):
@@ -71,6 +121,9 @@ class User(UserBase, table=True):
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     hashed_password: str
     created_at: datetime | None = Field(default_factory=get_datetime_utc)
+    # Optimistic locks, see ACCESS_FIELDS and PROFILE_FIELDS.
+    access_version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
+    profile_version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
     items: list[Item] = Relationship(back_populates="owner", cascade_delete=True)
 
 
@@ -78,6 +131,8 @@ class User(UserBase, table=True):
 class UserPublic(UserBase):
     id: uuid.UUID
     created_at: datetime | None = None
+    access_version: int
+    profile_version: int
 
 
 class UsersPublic(SQLModel):

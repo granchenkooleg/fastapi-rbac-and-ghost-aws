@@ -1,10 +1,11 @@
+import pytest
 from fastapi.encoders import jsonable_encoder
 from pwdlib.hashers.bcrypt import BcryptHasher
-from sqlmodel import Session
+from sqlmodel import Session, col
 
 from app import crud
-from app.core.security import verify_password
-from app.models import User, UserCreate, UserRole, UserUpdate
+from app.core.security import get_password_hash, verify_password
+from app.models import User, UserCreate, UserRole
 from tests.utils.utils import random_email, random_lower_string
 
 
@@ -77,20 +78,85 @@ def test_get_user(db: Session) -> None:
     assert jsonable_encoder(user) == jsonable_encoder(user_2)
 
 
-def test_update_user(db: Session) -> None:
-    password = random_lower_string()
-    email = random_email()
-    user_in = UserCreate(email=email, password=password, role=UserRole.admin)
-    user = crud.create_user(session=db, user_create=user_in)
+def _new_user(db: Session) -> User:
+    user_in = UserCreate(email=random_email(), password=random_lower_string())
+    return crud.create_user(session=db, user_create=user_in)
+
+
+def test_update_user_columns_bumps_only_the_groups_written(db: Session) -> None:
+    user = _new_user(db)
     new_password = random_lower_string()
-    user_in_update = UserUpdate(password=new_password, role=UserRole.admin)
-    if user.id is not None:
-        crud.update_user(session=db, db_user=user, user_in=user_in_update)
-    user_2 = db.get(User, user.id)
-    assert user_2
-    assert user.email == user_2.email
-    verified, _ = verify_password(new_password, user_2.hashed_password)
+    assert crud.update_user_columns(
+        session=db,
+        user_id=user.id,
+        values={"hashed_password": get_password_hash(new_password)},
+        expected_profile_version=1,
+    )
+    db.refresh(user)
+    verified, _ = verify_password(new_password, user.hashed_password)
     assert verified
+    assert (user.access_version, user.profile_version) == (1, 2)
+
+    assert crud.update_user_columns(
+        session=db,
+        user_id=user.id,
+        values={"role": UserRole.manager, "full_name": "Both"},
+        expected_access_version=1,
+        expected_profile_version=2,
+    )
+    db.refresh(user)
+    assert user.role == UserRole.manager
+    assert (user.access_version, user.profile_version) == (2, 3)
+
+
+def test_update_user_columns_stale_version_writes_nothing(db: Session) -> None:
+    user = _new_user(db)
+    assert not crud.update_user_columns(
+        session=db,
+        user_id=user.id,
+        values={"is_active": False, "full_name": "x"},
+        expected_access_version=1,
+        expected_profile_version=2,  # stale: the row is at 1
+    )
+    db.refresh(user)
+    assert user.is_active is True
+    assert user.full_name is None
+    assert (user.access_version, user.profile_version) == (1, 1)
+
+
+def test_update_user_columns_only_if_and_no_bump(db: Session) -> None:
+    user = _new_user(db)
+    old_hash = user.hashed_password
+    new_hash = get_password_hash(random_lower_string())
+
+    assert not crud.update_user_columns(
+        session=db,
+        user_id=user.id,
+        values={"hashed_password": new_hash},
+        only_if=[col(User.hashed_password) == "not-the-hash"],
+        bump_versions=False,
+    )
+    db.refresh(user)
+    assert user.hashed_password == old_hash
+
+    assert crud.update_user_columns(
+        session=db,
+        user_id=user.id,
+        values={"hashed_password": new_hash},
+        only_if=[col(User.hashed_password) == old_hash],
+        bump_versions=False,
+    )
+    db.refresh(user)
+    assert user.hashed_password == new_hash
+    assert user.profile_version == 1
+
+
+def test_update_user_columns_rejects_unversioned_columns(db: Session) -> None:
+    user = _new_user(db)
+    with pytest.raises(ValueError, match="access_version"):
+        crud.update_user_columns(
+            session=db, user_id=user.id, values={"access_version": 99}
+        )
 
 
 def test_authenticate_user_with_bcrypt_upgrades_to_argon2(db: Session) -> None:

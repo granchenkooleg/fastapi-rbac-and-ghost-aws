@@ -75,10 +75,34 @@ COMPOSE_PROJECT_NAME=et-test docker compose down -v --remove-orphans   # only th
 
 `run` starts only the backend's dependency, the database, and no published port, so it works next to a running dev stack. Keep `COMPOSE_PROJECT_NAME=et-test` on every line. Without it, `down -v` deletes the dev database.
 
+### Concurrent Edits
+
+Two people can edit the same user at once, for example two admins, or an admin and the user. A save made from an older copy of the user must never overwrite a newer change ("lost update"). Each user carries two version numbers, both in `UserPublic`:
+
+| Version | Guards | Increased by |
+| --- | --- | --- |
+| `access_version` | `role`, `is_active` | an admin edit of those fields |
+| `profile_version` | `email`, `full_name`, password | every write of those fields: admin edit, `PATCH /users/me`, `PATCH /users/me/password`, password reset |
+
+- **Admin `PATCH /users/{id}`**: send `expected_access_version` when changing `role` or `is_active`, and `expected_profile_version` when changing `email`, `full_name` or `password` (each is required only for its own group; a missing one is a 422).
+- **`PATCH /users/me`**: send `expected_profile_version` with any change. An empty body writes nothing.
+- **`PATCH /users/me/password`**: no client version. The server uses the version it loaded with the request, so a password change can't overwrite an admin reset that lands in the meantime.
+- **Password reset**: increases `profile_version` without a check (the user acts on purpose with a valid token).
+- **Login rehash**: updates the stored hash only if it is still the one that was checked, and doesn't change any version.
+
+Every check and write is one `UPDATE ... WHERE id = ... AND <version> = ...`, so two saves can't both pass. If no row matches, nothing is written and the API returns 409 "This user was changed by someone else. Reload." Expected versions above 2^31 - 1 are a 422. The edit dialog and the profile form send only the fields that changed since the form was opened, and on a 409 show the message with a Reload button.
+
+Because the two groups are separate, a member who keeps editing their own profile can't stop an admin from demoting or deactivating them.
+
+Migrations: `c4f8a2d61e93` adds `version`; `e7b2d4f1a8c3` renames it to `access_version` and adds `profile_version` (default 1). Both only change the table definition and are safe on a populated database. The tests are in `backend/tests/api/routes/test_concurrent_edits.py`.
+
 ### Known Limits
 
 - **Admins still see the "Danger zone" tab** in Settings. This is upstream behavior, and the frontend wasn't changed. The backend returns 403 ("Admins are not allowed to delete themselves"), and the user sees it as an error toast without being logged out.
 - **Deploying the migration**: migration `b7e3c1a9d2f4` maps `is_superuser` to `admin` or `member`, checks the counts, and then drops `is_superuser`. Old code that still reads `is_superuser` must not run during or after the migration, so stop the old backend before you run `prestart.sh`. If the counts don't match, the migration rolls back and `is_superuser` is kept. A downgrade maps `admin` back to `is_superuser`, and managers become regular users.
+- **Deploying the version migrations**: old backend code reads `version`, so stop the old backend before running `prestart.sh`, as for the role migration.
+- **Profile edits can still conflict**: a user who keeps editing their own name or email can make an admin's edits of *those* fields return 409. Access changes (role, active status) can't be blocked this way. Checking each field separately would remove this but adds complexity.
+- **Same-email race**: two saves that set the same new email at the same moment can return a 500 from the database's unique constraint instead of a 409. This was already true before the concurrent-edits work.
 - **No e2e test for the manager role**: the private API used by the Playwright helpers can't set a role. The manager was checked by hand with `demo-manager@example.com`.
 
 ## Technology Stack and Features
